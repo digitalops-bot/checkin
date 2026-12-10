@@ -208,6 +208,7 @@
 
   function renderShell() {
     loadAvatars();
+    loadSched();
     const initial = location.hash.slice(1);
     if (PAGES.some((p) => p.id === initial)) page = initial;
     root.innerHTML = `
@@ -401,6 +402,9 @@
     hydratePhotos(container);
   }
 
+  // ตารางกะ (ใช้ตัดสินว่าเข้างานตอนเย็นเป็นกะจริงหรือสลับกัน) · โหลดครั้งเดียวตอนเปิดหน้าผู้ดูแล
+  let schedCache = null;
+  const loadSched = () => api('/api/admin/schedule').then((r) => { schedCache = r.schedule; }).catch(() => {});
   // เวลาไทยของรายการ: วันที่ / ชั่วโมง / HH:MM
   const bkkOf = (iso) => {
     const d = new Date(iso);
@@ -426,7 +430,15 @@
     if (!ci || !co || !ci.captured_at || !co.captured_at) return null;
     const a = bkkOf(ci.captured_at);
     const b = bkkOf(co.captured_at);
-    return a.hour >= 12 && b.date > p.work_date && b.hour < 12 ? { evening: a, morning: b } : null;
+    if (!(a.hour >= 12 && b.date > p.work_date && b.hour < 12)) return null;
+    // เข้างานใกล้เวลาเริ่มกะ (±2 ชม.) = กะเย็น/กะดึกจริง ไม่ใช่สลับกัน
+    const m = Number(a.time.slice(0, 2)) * 60 + Number(a.time.slice(3));
+    const near = (schedCache?.shifts || []).some((sh) => {
+      const st = Number(sh.start.slice(0, 2)) * 60 + Number(sh.start.slice(3));
+      const d = Math.abs(m - st);
+      return Math.min(d, 1440 - d) <= 120;
+    });
+    return near ? null : { evening: a, morning: b };
   };
   function fixPairView(p, inv, reload) {
     const back = () => attDetail(p, reload);
@@ -1586,7 +1598,16 @@
     const { days, summary: s, schedule, employee } = data;
     const lead = new Date(`${days[0].date}T12:00:00Z`).getUTCDay();
     const today = ymd(new Date());
+    // เวลาออกงานที่เกิดก่อนเวลาเข้างานของวันเดียวกัน = ของกะก่อนหน้าที่บันทึกผิดวัน
+    const misfiled = days.filter((d) => {
+      const at = (r) => Date.parse(r.captured_at || r.created_at);
+      const ins = (d.records || []).filter((r) => r.type === 'in').map(at);
+      return ins.length && (d.records || []).some((r) => r.type === 'out' && at(r) < Math.min(...ins));
+    });
     out.innerHTML = `
+      ${misfiled.length ? `<div class="card fix-box refile-box"><b>⚠ พบเวลาออกงานที่บันทึกผิดวัน ${misfiled.length} วัน</b>
+        <p>วันที่ ${misfiled.map((d) => Number(d.date.slice(8))).join(', ')} มีเวลาออกงานที่เกิด<b>ก่อน</b>เวลาเข้างานของวันนั้น (เป็นเวลาออกของกะคืนก่อนหน้า) ทำให้วันขึ้นสีแดง · มักเกิดหลังการสลับเข้า/ออกด้วยระบบรุ่นก่อน</p>
+        <button type="button" class="btn primary" id="refileBtn">จัดวันทำงานให้ถูกต้อง</button></div>` : ''}
       <div class="stats">
         <div class="card stat"><div class="k">วันทำงาน</div><div class="v">${s.work}</div></div>
         <div class="card stat in"><div class="k">ปกติ (เขียว)</div><div class="v">${s.ok}</div></div>
@@ -1611,6 +1632,16 @@
         </div>
       </div>`;
     out.querySelectorAll('.acal-day').forEach((b) => (b.onclick = () => adminDay(days[b.dataset.i], employee, reload)));
+    out.querySelector('#refileBtn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'กำลังจัดวัน…';
+      try {
+        const r = await api('/api/admin/attendance/refile', { body: { employee_id: employee.id, from: days[0].date, to: days[days.length - 1].date } });
+        toast(r.moved.length ? `ย้ายเวลาออกงาน ${r.moved.length} รายการไปวันที่ถูกต้องแล้ว` : 'ไม่มีรายการที่ต้องย้าย');
+        reload();
+      } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'จัดวันทำงานให้ถูกต้อง'; }
+    });
   }
 
   function adminDay(d, employee, reload) {
