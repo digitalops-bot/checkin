@@ -344,7 +344,8 @@
     desktop_device: 'ลงเวลาจากคอมพิวเตอร์',
     overnight: 'เช็คเอ้าท์ข้ามวัน',
     manual_entry: 'บันทึกจากคำขอลืมสแกน/แก้ไขเวลา (ผู้ดูแลอนุมัติ)',
-type_chosen: 'พนักงานเลือกเข้า/ออกเอง (ต่างจากที่ระบบคาด)',
+    type_chosen: 'พนักงานเลือกเข้า/ออกเอง (ต่างจากที่ระบบคาด)',
+    admin_added: 'ผู้ดูแลเพิ่มเวลาให้ (ลืมสแกน)',
     type_swapped: 'ผู้ดูแลสลับประเภทเข้า/ออกงาน (แก้ข้อมูลที่บันทึกผิด) — ข้อความบนรูปยังเป็นแบบเดิม',
     time_corrected: 'แก้ไขเวลาตามใบลงเวลา (ผู้ดูแลอนุมัติ)',
     gps_static: 'พิกัดคงที่ระหว่างสแกน (ปกติเมื่อยืนนิ่งหรืออยู่ในอาคาร)',
@@ -352,7 +353,7 @@ type_chosen: 'พนักงานเลือกเข้า/ออกเอ�
     gps_teleport: 'สงสัยปลอมตำแหน่ง: ย้ายที่เร็วเกินจริงจากครั้งก่อน',
     gps_shared: 'สงสัยปลอมตำแหน่ง: พิกัดซ้ำกับพนักงานคนอื่น',
   };
-  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected', 'type_swapped', 'type_chosen']);
+  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected', 'type_swapped', 'type_chosen', 'admin_added']);
   const flagsOf = (r) => { try { return JSON.parse(r?.flags || '[]'); } catch { return []; } };
   // ผู้ดูแลยืนยันว่าตรวจแล้วถูกต้อง → ไม่นับเป็นข้อสงสัย
   const warnsOf = (r) => (r?.review_ok ? [] : flagsOf(r).filter((f) => !INFO_FLAGS.has(f)));
@@ -400,9 +401,104 @@ type_chosen: 'พนักงานเลือกเข้า/ออกเอ�
     hydratePhotos(container);
   }
 
+  // เวลาไทยของรายการ: วันที่ / ชั่วโมง / HH:MM
+  const bkkOf = (iso) => {
+    const d = new Date(iso);
+    const time = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
+    return { date: d.toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }), hour: Number(time.slice(0, 2)), time };
+  };
+  // หน้าต่างยืนยันในระบบ (แทนกล่องยืนยันของเบราว์เซอร์) · back = กลับไปหน้าก่อนหน้า
+  function askInModal({ title, html, ok, danger = false, onOk, back }) {
+    openModal(`<h2 style="margin:0 40px 10px 0">${title}</h2><div class="ask-body">${html}</div>
+      <div class="row ask-row"><button class="btn ${danger ? 'danger' : 'primary'}" id="askOk">${ok}</button><button class="btn ghost" id="askBack">ย้อนกลับ</button></div>`, 'protect');
+    document.getElementById('askBack').onclick = back || closeModal;
+    const btn = document.getElementById('askOk');
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = 'กำลังบันทึก…';
+      try { await onOk(); } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = ok; }
+    };
+  }
+  // เข้างานตอนเย็น + ออกงานเช้าวันถัดไป = ลืมสแกนเข้าตอนเช้า แล้วระบบบันทึกเข้า-ออกสลับกัน
+  const invertedPair = (p) => {
+    const ci = p.checkin;
+    const co = p.checkout;
+    if (!ci || !co || !ci.captured_at || !co.captured_at) return null;
+    const a = bkkOf(ci.captured_at);
+    const b = bkkOf(co.captured_at);
+    return a.hour >= 12 && b.date > p.work_date && b.hour < 12 ? { evening: a, morning: b } : null;
+  };
+  function fixPairView(p, inv, reload) {
+    const back = () => attDetail(p, reload);
+    askInModal({
+      title: 'แก้ไขเข้า-ออกที่สลับกัน',
+      ok: 'ยืนยันแก้ไข',
+      back,
+      html: `<div class="muted" style="margin-bottom:10px">${esc(p.name)} · รหัส ${esc(p.emp_code)}</div>
+        <div class="fix-before">ตอนนี้บันทึกไว้: <b>เข้างาน ${esc(inv.evening.time)}</b> (${esc(thDate(p.work_date))} ตอนเย็น) · <b>ออกงาน ${esc(inv.morning.time)}</b> (${esc(thDate(inv.morning.date))} ตอนเช้า)</div>
+        <div class="fix-cols">
+          <div class="fix-col"><div class="fix-day">${esc(thDate(p.work_date))}</div>
+            <div class="fix-line in">🟢 เข้างาน
+              <label class="fix-check"><input type="checkbox" id="fxAdd" checked> เพิ่มเวลาเข้างานที่ลืมสแกน</label>
+              <div id="fxTime">${time24Input('fxIn', '08:00', 1)}</div></div>
+            <div class="fix-line out">🔴 ออกงาน <b>${esc(inv.evening.time)} น.</b> <span class="sub">จากรูปที่ถ่ายตอนเย็น</span></div></div>
+          <div class="fix-col"><div class="fix-day">${esc(thDate(inv.morning.date))}</div>
+            <div class="fix-line in">🟢 เข้างาน <b>${esc(inv.morning.time)} น.</b> <span class="sub">จากรูปที่ถ่ายตอนเช้า</span></div>
+            <div class="fix-line out muted">🔴 ออกงาน: ตามการสแกนตอนเย็นของวันนั้น</div></div>
+        </div>
+        <label class="field" style="margin-top:12px"><span>หมายเหตุ <small>(ไม่บังคับ · พนักงานจะเห็น)</small></span><input id="fxNote" maxlength="200" placeholder="เช่น ยืนยันกับหัวหน้างานแล้ว เข้างาน 07:00"></label>
+        <p class="sub">ตั้งเวลาเข้างานให้ตรงกับความจริง/ใบลงเวลา · ถ้าไม่ทราบเวลา ให้เอาติ๊กออก แล้วให้พนักงานยื่น "ลืมสแกน" เอง · รูปเดิมยังอยู่ (ข้อความบนรูปเป็นแบบเดิม) · พนักงานได้รับแจ้งที่กระดิ่ง</p>`,
+      onOk: async () => {
+        const add = document.getElementById('fxAdd').checked;
+        const inTime = add ? readTime24(modalBody, 'fxIn') : '';
+        if (add && inTime >= inv.evening.time) throw new Error(`เวลาเข้างานต้องก่อนเวลาออกงาน (${inv.evening.time} น.)`);
+        const note = document.getElementById('fxNote').value.trim();
+        await api(`/api/admin/attendance/${p.checkin.id}`, { method: 'PATCH', body: { swap: true, work_date: p.work_date } });
+        try {
+          await api(`/api/admin/attendance/${p.checkout.id}`, { method: 'PATCH', body: { swap: true, work_date: p.work_date } });
+          if (add) await api('/api/admin/attendance', { body: { employee_id: p.checkin.employee_id, work_date: p.work_date, type: 'in', time: inTime, note } });
+        } catch (err) {
+          reload();
+          throw new Error(`แก้ได้บางส่วน: ${err.message} · กรุณาเปิดวันนั้นใหม่แล้วตรวจอีกครั้ง`);
+        }
+        closeModal();
+        toast(`แก้ไขแล้ว · ${thDate(p.work_date)} ${add ? `เข้า ${inTime} ` : ''}ออก ${inv.evening.time} · ${thDate(inv.morning.date)} เข้า ${inv.morning.time}`);
+        reload();
+      },
+    });
+    const sync = () => modalBody.querySelectorAll('#fxTime select').forEach((x) => (x.disabled = !document.getElementById('fxAdd').checked));
+    document.getElementById('fxAdd').onchange = sync;
+  }
+  // เพิ่มเวลาเข้า/ออกที่พนักงานลืมสแกน (ผู้ดูแลบันทึกให้เอง)
+  function addTimeView(p, type, reload) {
+    const label = type === 'in' ? 'เข้างาน' : 'ออกงาน';
+    const other = type === 'in' ? p.checkout : p.checkin;
+    askInModal({
+      title: `เพิ่มเวลา${label}ที่ลืมสแกน`,
+      ok: `บันทึกเวลา${label}`,
+      back: () => attDetail(p, reload),
+      html: `<div class="muted" style="margin-bottom:10px">${esc(p.name)} · รหัส ${esc(p.emp_code)} · วันที่ทำงาน <b>${esc(thDate(p.work_date))}</b></div>
+        ${other ? `<p>มีเวลา${type === 'in' ? 'ออกงาน' : 'เข้างาน'}แล้ว <b>${esc(timeOf(other))} น.</b></p>` : ''}
+        <div class="field"><span class="field-label">เวลา${label}จริง</span>${time24Input('addT', type === 'in' ? '08:00' : '17:00', 1)}</div>
+        <label class="field"><span>หมายเหตุ <small>(ไม่บังคับ · พนักงานจะเห็น)</small></span><input id="addNote" maxlength="200" placeholder="เช่น ตามใบลงเวลา / ยืนยันกับหัวหน้างานแล้ว"></label>
+        <p class="sub">ใช้เมื่อพนักงานลืมสแกนและยืนยันเวลาจริงได้ · รายการนี้ไม่มีรูป และมีหมายเหตุว่าผู้ดูแลเพิ่มให้ · พนักงานได้รับแจ้งที่กระดิ่ง</p>`,
+      onOk: async () => {
+        const time = readTime24(modalBody, 'addT');
+        await api('/api/admin/attendance', { body: { employee_id: p.records[0].employee_id, work_date: p.work_date, type, time, note: document.getElementById('addNote').value.trim() } });
+        closeModal();
+        toast(`บันทึกเวลา${label} ${time} น. แล้ว และแจ้งพนักงานแล้ว`);
+        reload();
+      },
+    });
+  }
+
   function attDetail(p, reload) {
+    const empId = p.records[0]?.employee_id;
     const col = (rec, title, cls) => {
-      if (!rec) return `<div class="detail-col"><span class="badge ${cls}">${title}</span><p class="muted">ไม่มีข้อมูล</p></div>`;
+      if (!rec) {
+        return `<div class="detail-col"><span class="badge ${cls}">${title}</span><p class="muted">ไม่มีข้อมูล</p>
+          ${empId ? `<button type="button" class="btn ghost sm" data-addt="${cls}">＋ เพิ่มเวลา${cls === 'in' ? 'เข้างาน' : 'ออกงาน'}ที่ลืมสแกน</button>` : ''}</div>`;
+      }
       const map = rec.lat != null
         ? `${rec.lat.toFixed(6)}, ${rec.lng.toFixed(6)} <span class="sub">(±${Math.round(rec.accuracy || 0)} ม.)</span><br><a href="https://www.google.com/maps?q=${rec.lat},${rec.lng}" target="_blank" rel="noopener noreferrer">เปิดแผนที่</a>`
         : '<span class="muted">ไม่มี</span>';
@@ -419,13 +515,19 @@ type_chosen: 'พนักงานเลือกเข้า/ออกเอ�
             : flags.some((f) => !INFO_FLAGS.has(f)) ? `<div><button type="button" class="btn ok sm" data-ok="${rec.id}" data-wd="${esc(rec.work_date)}">✓ ตรวจแล้ว ข้อมูลถูกต้อง</button><div class="sub">กดเมื่อตรวจรูปและพิกัดแล้วไม่พบความผิดปกติ ระบบจะเลิกนับเป็นข้อสงสัย</div></div>` : ''}</dd>
         ${rec.ip ? `<dt>IP</dt><dd class="mono">${esc(rec.ip)}</dd>` : ''}
         ${rec.device ? `<dt>อุปกรณ์</dt><dd class="sub">${esc(rec.device)}</dd>` : ''}</dl>
-        ${rec.photo ? `<canvas class="detail-photo" data-photo="${esc(rec.photo)}" data-fit="contain" data-open="${esc(rec.photo)}"></canvas>` : '<div class="no-photo">📝 ไม่มีรูปสแกน — บันทึกจากคำขอลืมสแกน/แก้ไขเวลาที่ผู้ดูแลอนุมัติ (ดูหลักฐานได้ที่เมนู "ลืมสแกน / แก้เวลา")</div>'}
+        ${rec.photo ? `<canvas class="detail-photo" data-photo="${esc(rec.photo)}" data-fit="contain" data-open="${esc(rec.photo)}"></canvas>`
+    : flags.includes('admin_added') ? '<div class="no-photo">📝 ไม่มีรูปสแกน — ผู้ดูแลเพิ่มเวลาให้ (ลืมสแกน)</div>'
+      : '<div class="no-photo">📝 ไม่มีรูปสแกน — บันทึกจากคำขอลืมสแกน/แก้ไขเวลาที่ผู้ดูแลอนุมัติ (ดูหลักฐานได้ที่เมนู "ลืมสแกน / แก้เวลา")</div>'}
       </div>`;
     };
     const extras = p.records.filter((r) => r !== p.checkin && r !== p.checkout);
+    const inv = invertedPair(p);
     openModal(`
       <h2 style="margin:0 40px 2px 0">${esc(p.name)}</h2>${codeSub(p.emp_code)}
       <div class="muted">${esc(thDate(p.work_date))} · ${p.hours != null ? `ทำงาน ${num(p.hours)} ชั่วโมง` : PAIR_TH[p.status]}</div>
+      ${inv ? `<div class="fix-box"><b>⚠ เข้า-ออกน่าจะสลับกัน</b>
+        <p>บันทึกเป็น <b>เข้างาน ${esc(inv.evening.time)}</b> (ตอนเย็น) และ <b>ออกงาน ${esc(inv.morning.time)}</b> ของ ${esc(thDate(inv.morning.date))} (ตอนเช้า) · มักเกิดจากพนักงานลืมสแกนเข้างานตอนเช้า ตอนเย็นระบบจึงบันทึกเป็นเข้างาน</p>
+        <button type="button" class="btn primary" id="fixPair">แก้ไขให้ถูกต้อง</button></div>` : ''}
       <div class="detail-grid">${col(p.checkin, 'เช็คอิน', 'in')}${col(p.checkout, 'เช็คเอ้าท์', 'out')}</div>
       <div class="extra-list">
         <b>รายการทั้งหมดของวันนี้ (${p.records.length})</b>
@@ -433,7 +535,7 @@ type_chosen: 'พนักงานเลือกเข้า/ออกเอ�
           <tr><td><span class="badge ${r.type}">${r.type === 'in' ? 'เช็คอิน' : 'เช็คเอ้าท์'}</span></td><td>${esc(timeOf(r))} น.</td><td>${esc(r.location)}</td>
           <td>${r.photo ? `<a href="#" data-open="${esc(r.photo)}">ดูรูป</a>` : '<span class="sub">ลืมสแกน</span>'}</td>
           <td class="act"><button class="btn ghost sm" data-swap="${r.id}" data-type="${r.type}" data-wd="${esc(r.work_date)}" title="แก้รายการที่ระบบบันทึกผิดประเภท">⇄ เป็น${r.type === 'in' ? 'ออกงาน' : 'เข้างาน'}</button><button class="btn danger sm" data-del="${r.id}">ลบ</button></td></tr>`).join('')}</tbody></table></div>
-        <p class="sub">บันทึกผิดประเภท (เช่น ลืมสแกนเข้า แล้วสแกนออกตอนเย็นกลายเป็นเข้างาน) กด ⇄ เพื่อสลับ · รูปเดิมยังอยู่ ระบบคำนวณวันทำงานใหม่ให้</p>
+        <p class="sub">บันทึกผิดประเภทรายการเดียว กด ⇄ เพื่อสลับ · รูปเดิมยังอยู่ ระบบคำนวณวันทำงานใหม่ให้</p>
         ${extras.length ? `<p class="sub">มีรายการซ้ำ ${extras.length} รายการ — ระบบใช้เวลาเข้าเร็วสุดและเวลาออกช้าสุด</p>` : ''}
       </div>`, 'protect');
     hydratePhotos(modalBody);
@@ -447,23 +549,37 @@ type_chosen: 'พนักงานเลือกเข้า/ออกเอ�
         reload();
       } catch (err) { toast(err.message, true); }
     };
-    modalBody.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => { if (confirm('ยืนยันว่าตรวจรูปและพิกัดแล้ว ข้อมูลถูกต้อง ไม่มีความผิดปกติ?')) setOk(b.dataset.ok, b.dataset.wd, true); }));
+    const back = () => attDetail(p, reload);
+    modalBody.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => askInModal({
+      title: 'ยืนยันว่าตรวจแล้ว ข้อมูลถูกต้อง?', ok: '✓ ตรวจแล้ว ข้อมูลถูกต้อง', back,
+      html: '<p>ตรวจรูปและพิกัดแล้วไม่พบความผิดปกติ · ระบบจะเลิกนับรายการนี้เป็นข้อสงสัย (ยกเลิกภายหลังได้)</p>',
+      onOk: () => setOk(b.dataset.ok, b.dataset.wd, true),
+    })));
     modalBody.querySelectorAll('[data-unok]').forEach((b) => (b.onclick = () => setOk(b.dataset.unok, b.dataset.wd, false)));
-    modalBody.querySelectorAll('[data-swap]').forEach((b) => (b.onclick = async () => {
+    modalBody.querySelector('#fixPair')?.addEventListener('click', () => fixPairView(p, inv, reload));
+    modalBody.querySelectorAll('[data-addt]').forEach((b) => (b.onclick = () => addTimeView(p, b.dataset.addt, reload)));
+    modalBody.querySelectorAll('[data-swap]').forEach((b) => (b.onclick = () => {
+      const r = p.records.find((x) => String(x.id) === b.dataset.swap);
       const to = b.dataset.type === 'in' ? 'ออกงาน' : 'เข้างาน';
-      if (!confirm(`เปลี่ยนรายการนี้เป็น "${to}"?\n\nใช้เมื่อระบบบันทึกผิดประเภท · รูปเดิมยังอยู่ (ข้อความบนรูปยังเป็นแบบเดิม) · ระบบคำนวณวันทำงานใหม่ให้ · สลับกลับได้`)) return;
-      b.disabled = true;
-      try {
-        const r = await api(`/api/admin/attendance/${b.dataset.swap}`, { method: 'PATCH', body: { swap: true, work_date: b.dataset.wd } });
-        toast(`เปลี่ยนเป็น${to}แล้ว${r.work_date !== b.dataset.wd ? ` · ย้ายไปวันทำงาน ${thDate(r.work_date)}` : ''}`);
-        closeModal();
-        reload();
-      } catch (err) { toast(err.message, true); b.disabled = false; }
+      askInModal({
+        title: `เปลี่ยนรายการนี้เป็น "${to}"?`, ok: `เปลี่ยนเป็น${to}`, back,
+        html: `<div class="fix-before">รายการ <b>${r?.type === 'in' ? 'เช็คอิน' : 'เช็คเอ้าท์'} ${esc(r ? timeOf(r) : '')} น.</b> (${esc(r?.location || '')}) → <b>${to}</b></div>
+          <p class="sub">ใช้เมื่อระบบบันทึกผิดประเภท · รูปเดิมยังอยู่ (ข้อความบนรูปเป็นแบบเดิม) · ระบบคำนวณวันทำงานใหม่ให้ · สลับกลับได้</p>`,
+        onOk: async () => {
+          const res = await api(`/api/admin/attendance/${b.dataset.swap}`, { method: 'PATCH', body: { swap: true, work_date: b.dataset.wd } });
+          toast(`เปลี่ยนเป็น${to}แล้ว${res.work_date !== b.dataset.wd ? ` · ย้ายไปวันทำงาน ${thDate(res.work_date)}` : ''}`);
+          closeModal();
+          reload();
+        },
+      });
     }));
-    modalBody.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
-      if (!confirm('ลบรายการนี้และรูปถ่าย? ไม่สามารถกู้คืนได้')) return;
-      try { await api(`/api/admin/attendance/${b.dataset.del}`, { method: 'DELETE' }); toast('ลบแล้ว'); closeModal(); reload(); }
-      catch (err) { toast(err.message, true); }
+    modalBody.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
+      const r = p.records.find((x) => String(x.id) === b.dataset.del);
+      askInModal({
+        title: 'ลบรายการนี้?', ok: 'ลบรายการ', danger: true, back,
+        html: `<div class="fix-before">${r?.type === 'in' ? 'เช็คอิน' : 'เช็คเอ้าท์'} <b>${esc(r ? timeOf(r) : '')} น.</b> · ${esc(r?.location || '')}</div><p class="bad">ลบทั้งรายการและรูปถ่าย กู้คืนไม่ได้</p>`,
+        onOk: async () => { await api(`/api/admin/attendance/${b.dataset.del}`, { method: 'DELETE' }); toast('ลบแล้ว'); closeModal(); reload(); },
+      });
     }));
   }
 
@@ -1388,15 +1504,60 @@ type_chosen: 'พนักงานเลือกเข้า/ออกเอ�
     const c = content();
     c.innerHTML = `<div class="page-head"><div><h1>ปฏิทินพนักงาน</h1><p>สีรายวันตามตารางกะ · คลิกวันที่เพื่อดูรายละเอียด รูปสแกน และคำร้อง</p></div></div>
       <form class="card filters" id="cf">
-        <label class="field" style="flex:1;min-width:220px;max-width:380px"><span>พนักงาน</span><select name="emp"><option value="">กำลังโหลด…</option></select></label>
+        <div class="field emp-combo"><span class="field-label">พนักงาน</span>
+          <div class="combo"><input type="search" id="empQ" placeholder="กำลังโหลดรายชื่อ…" autocomplete="off" spellcheck="false" aria-label="ค้นหาพนักงาน"><input type="hidden" name="emp">
+            <div class="combo-list" id="empList" hidden></div></div></div>
         <label class="field f-date"><span>เดือน</span><input type="month" name="month" value="${calState.month}"></label>
         <div class="quick"><button type="button" class="btn ghost sm" id="mPrev">‹ เดือนก่อน</button><button type="button" class="btn ghost sm" id="mNext">เดือนถัดไป ›</button></div>
       </form><div id="calOut"><div class="card empty">เลือกพนักงานเพื่อดูปฏิทิน</div></div>`;
     const f = document.getElementById('cf');
+    // ค้นหาพนักงานด้วยชื่อหรือรหัส (พิมพ์บางส่วนได้) · ลูกศรขึ้นลง + Enter เลือกได้
+    const q = document.getElementById('empQ');
+    const list = document.getElementById('empList');
+    let emps = [];
+    let shown = [];
+    let hi = 0;
+    const fullN = (e) => `${e.title}${e.first_name} ${e.last_name}`;
+    const label = (e) => `${e.emp_code} · ${fullN(e)}`;
+    const norm = (x) => String(x).toLowerCase().replace(/\s+/g, '');
+    const drawList = () => {
+      const t = norm(q.value);
+      shown = emps.filter((e) => !t || norm(label(e)).includes(t) || norm(e.first_name + e.last_name).includes(t)).slice(0, 80);
+      hi = Math.min(hi, Math.max(0, shown.length - 1));
+      list.innerHTML = shown.length ? shown.map((e, i) => `<button type="button" class="combo-item${i === hi ? ' hi' : ''}" data-id="${e.id}">${avTag(e.id, fullN(e))}
+          <span><b>${esc(fullN(e))}</b><small>${esc(e.emp_code)}${e.active ? '' : ' · ปิดใช้งาน'}</small></span></button>`).join('')
+        : '<div class="combo-empty">ไม่พบพนักงานที่ค้นหา</div>';
+      list.hidden = false;
+      paintAvatars(list);
+      list.querySelector('.hi')?.scrollIntoView({ block: 'nearest' });
+    };
+    const pick = (e) => { if (!e) return; f.emp.value = e.id; q.value = label(e); list.hidden = true; q.blur(); load(); };
+    q.addEventListener('focus', () => { q.select(); hi = 0; drawList(); });
+    q.addEventListener('input', () => { hi = 0; drawList(); });
+    q.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); hi = Math.min(hi + 1, shown.length - 1); drawList(); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); hi = Math.max(hi - 1, 0); drawList(); }
+      else if (ev.key === 'Enter') { ev.preventDefault(); pick(shown[hi]); }
+      else if (ev.key === 'Escape') { list.hidden = true; q.blur(); }
+    });
+    list.addEventListener('mousedown', (ev) => {
+      const b = ev.target.closest('[data-id]');
+      if (!b) return;
+      ev.preventDefault();
+      pick(emps.find((x) => String(x.id) === b.dataset.id));
+    });
+    q.addEventListener('blur', () => setTimeout(() => {
+      list.hidden = true;
+      const cur = emps.find((x) => String(x.id) === String(f.emp.value));
+      q.value = cur ? label(cur) : '';
+    }, 150));
     try {
       const { items } = await api('/api/admin/employees');
       if (!f.isConnected) return; // เปลี่ยนไปหน้าอื่นระหว่างโหลด
-      f.emp.innerHTML = `<option value="">— เลือกพนักงาน (${items.length} คน) —</option>` + items.map((e) => `<option value="${e.id}" ${String(e.id) === String(calState.employee_id) ? 'selected' : ''}>${esc(e.emp_code)} · ${esc(e.title + e.first_name + ' ' + e.last_name)}${e.active ? '' : ' (ปิดใช้งาน)'}</option>`).join('');
+      emps = items;
+      q.placeholder = `พิมพ์ชื่อหรือรหัสพนักงาน เพื่อค้นหา (${items.length} คน)`;
+      const cur = items.find((e) => String(e.id) === String(calState.employee_id));
+      if (cur) { f.emp.value = cur.id; q.value = label(cur); }
     } catch (err) { if (!f.isConnected) return; toast(err.message, true); }
     const load = async () => {
       if (!f.isConnected) return;
@@ -1412,7 +1573,6 @@ type_chosen: 'พนักงานเลือกเข้า/ออกเอ�
       } catch (err) { if (out.isConnected) out.innerHTML = `<div class="card empty">${esc(err.message)}</div>`; }
     };
     const shiftMonth = (n) => { const [y, m] = (f.month.value || thisMonth()).split('-').map(Number); f.month.value = ymd(new Date(y, m - 1 + n, 1)).slice(0, 7); load(); };
-    f.emp.onchange = load;
     f.month.onchange = load;
     document.getElementById('mPrev').onclick = () => shiftMonth(-1);
     document.getElementById('mNext').onclick = () => shiftMonth(1);

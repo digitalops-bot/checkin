@@ -381,3 +381,30 @@ tr.row-pending td { background: color-mix(in srgb, var(--warn, #f0a34a) 7%, tran
 .att-prev img { max-width: 100%; max-height: 300px; border-radius: 10px; border: 1px solid var(--border); display: block; }
 .att-prev-pdf { padding: 12px; border-radius: 10px; background: var(--surface-2); font-weight: 600; word-break: break-all; }
 .badge.sr-fix { background: var(--ot-soft); color: var(--ot); font-weight: 700; }
+
+/* ---------- ค้นหาพนักงาน (ปฏิทิน) ---------- */
+.emp-combo { flex: 1; min-width: 240px; max-width: 420px; }
+.combo { position: relative; }
+.combo input[type=search] { width: 100%; }
+.combo-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: 340px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 4px; }
+.combo-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.combo-item span b { display: block; font-weight: 600; }
+.combo-item span small { color: var(--muted); font-size: 12.5px; }
+.combo-item:hover, .combo-item.hi { background: var(--primary-soft); }
+.combo-empty { padding: 14px; text-align: center; color: var(--muted); }
+
+/* ---------- แก้เข้า-ออกสลับกัน / หน้าต่างยืนยัน ---------- */
+.fix-box { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--warn-soft); border: 1.5px solid var(--warn); }
+.fix-box b { color: var(--warn); }
+.fix-box p { margin: 6px 0 10px; font-size: 14.5px; line-height: 1.55; }
+.ask-body { font-size: 15px; line-height: 1.55; }
+.ask-row { margin-top: 14px; }
+.fix-before { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); margin-bottom: 12px; font-size: 14.5px; }
+.fix-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.fix-col { border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: grid; gap: 10px; align-content: start; }
+.fix-day { font-weight: 700; }
+.fix-line { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.fix-line.in { border-left: 4px solid var(--in); }
+.fix-line.out { border-left: 4px solid var(--out); }
+.fix-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.fix-check input { width: 18px; height: 18px; }
