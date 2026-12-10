@@ -344,13 +344,14 @@
     desktop_device: 'ลงเวลาจากคอมพิวเตอร์',
     overnight: 'เช็คเอ้าท์ข้ามวัน',
     manual_entry: 'บันทึกจากคำขอลืมสแกน/แก้ไขเวลา (ผู้ดูแลอนุมัติ)',
+    type_swapped: 'ผู้ดูแลสลับประเภทเข้า/ออกงาน (แก้ข้อมูลที่บันทึกผิด) — ข้อความบนรูปยังเป็นแบบเดิม',
     time_corrected: 'แก้ไขเวลาตามใบลงเวลา (ผู้ดูแลอนุมัติ)',
     gps_static: 'พิกัดคงที่ระหว่างสแกน (ปกติเมื่อยืนนิ่งหรืออยู่ในอาคาร)',
     gps_jump: 'สงสัยปลอมตำแหน่ง: พิกัดกระโดดระหว่างสแกน',
     gps_teleport: 'สงสัยปลอมตำแหน่ง: ย้ายที่เร็วเกินจริงจากครั้งก่อน',
     gps_shared: 'สงสัยปลอมตำแหน่ง: พิกัดซ้ำกับพนักงานคนอื่น',
   };
-  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected']);
+  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected', 'type_swapped']);
   const flagsOf = (r) => { try { return JSON.parse(r?.flags || '[]'); } catch { return []; } };
   // ผู้ดูแลยืนยันว่าตรวจแล้วถูกต้อง → ไม่นับเป็นข้อสงสัย
   const warnsOf = (r) => (r?.review_ok ? [] : flagsOf(r).filter((f) => !INFO_FLAGS.has(f)));
@@ -430,7 +431,8 @@
         <div class="table-wrap"><table><tbody>${p.records.map((r) => `
           <tr><td><span class="badge ${r.type}">${r.type === 'in' ? 'เช็คอิน' : 'เช็คเอ้าท์'}</span></td><td>${esc(timeOf(r))} น.</td><td>${esc(r.location)}</td>
           <td>${r.photo ? `<a href="#" data-open="${esc(r.photo)}">ดูรูป</a>` : '<span class="sub">ลืมสแกน</span>'}</td>
-          <td class="act"><button class="btn danger sm" data-del="${r.id}">ลบ</button></td></tr>`).join('')}</tbody></table></div>
+          <td class="act"><button class="btn ghost sm" data-swap="${r.id}" data-type="${r.type}" data-wd="${esc(r.work_date)}" title="แก้รายการที่ระบบบันทึกผิดประเภท">⇄ เป็น${r.type === 'in' ? 'ออกงาน' : 'เข้างาน'}</button><button class="btn danger sm" data-del="${r.id}">ลบ</button></td></tr>`).join('')}</tbody></table></div>
+        <p class="sub">บันทึกผิดประเภท (เช่น ลืมสแกนเข้า แล้วสแกนออกตอนเย็นกลายเป็นเข้างาน) กด ⇄ เพื่อสลับ · รูปเดิมยังอยู่ ระบบคำนวณวันทำงานใหม่ให้</p>
         ${extras.length ? `<p class="sub">มีรายการซ้ำ ${extras.length} รายการ — ระบบใช้เวลาเข้าเร็วสุดและเวลาออกช้าสุด</p>` : ''}
       </div>`, 'protect');
     hydratePhotos(modalBody);
@@ -446,6 +448,17 @@
     };
     modalBody.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => { if (confirm('ยืนยันว่าตรวจรูปและพิกัดแล้ว ข้อมูลถูกต้อง ไม่มีความผิดปกติ?')) setOk(b.dataset.ok, b.dataset.wd, true); }));
     modalBody.querySelectorAll('[data-unok]').forEach((b) => (b.onclick = () => setOk(b.dataset.unok, b.dataset.wd, false)));
+    modalBody.querySelectorAll('[data-swap]').forEach((b) => (b.onclick = async () => {
+      const to = b.dataset.type === 'in' ? 'ออกงาน' : 'เข้างาน';
+      if (!confirm(`เปลี่ยนรายการนี้เป็น "${to}"?\n\nใช้เมื่อระบบบันทึกผิดประเภท · รูปเดิมยังอยู่ (ข้อความบนรูปยังเป็นแบบเดิม) · ระบบคำนวณวันทำงานใหม่ให้ · สลับกลับได้`)) return;
+      b.disabled = true;
+      try {
+        const r = await api(`/api/admin/attendance/${b.dataset.swap}`, { method: 'PATCH', body: { swap: true, work_date: b.dataset.wd } });
+        toast(`เปลี่ยนเป็น${to}แล้ว${r.work_date !== b.dataset.wd ? ` · ย้ายไปวันทำงาน ${thDate(r.work_date)}` : ''}`);
+        closeModal();
+        reload();
+      } catch (err) { toast(err.message, true); b.disabled = false; }
+    }));
     modalBody.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
       if (!confirm('ลบรายการนี้และรูปถ่าย? ไม่สามารถกู้คืนได้')) return;
       try { await api(`/api/admin/attendance/${b.dataset.del}`, { method: 'DELETE' }); toast('ลบแล้ว'); closeModal(); reload(); }
