@@ -344,6 +344,7 @@
     desktop_device: 'ลงเวลาจากคอมพิวเตอร์',
     overnight: 'เช็คเอ้าท์ข้ามวัน',
     manual_entry: 'บันทึกจากคำขอลืมสแกน/แก้ไขเวลา (ผู้ดูแลอนุมัติ)',
+type_chosen: 'พนักงานเลือกเข้า/ออกเอง (ต่างจากที่ระบบคาด)',
     type_swapped: 'ผู้ดูแลสลับประเภทเข้า/ออกงาน (แก้ข้อมูลที่บันทึกผิด) — ข้อความบนรูปยังเป็นแบบเดิม',
     time_corrected: 'แก้ไขเวลาตามใบลงเวลา (ผู้ดูแลอนุมัติ)',
     gps_static: 'พิกัดคงที่ระหว่างสแกน (ปกติเมื่อยืนนิ่งหรืออยู่ในอาคาร)',
@@ -351,7 +352,7 @@
     gps_teleport: 'สงสัยปลอมตำแหน่ง: ย้ายที่เร็วเกินจริงจากครั้งก่อน',
     gps_shared: 'สงสัยปลอมตำแหน่ง: พิกัดซ้ำกับพนักงานคนอื่น',
   };
-  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected', 'type_swapped']);
+  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected', 'type_swapped', 'type_chosen']);
   const flagsOf = (r) => { try { return JSON.parse(r?.flags || '[]'); } catch { return []; } };
   // ผู้ดูแลยืนยันว่าตรวจแล้วถูกต้อง → ไม่นับเป็นข้อสงสัย
   const warnsOf = (r) => (r?.review_ok ? [] : flagsOf(r).filter((f) => !INFO_FLAGS.has(f)));

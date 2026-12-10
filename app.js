@@ -796,16 +796,60 @@
     if (current !== 'scan') return;
     renderAttendance(scanStatus.next);
   }
+  const lastWhen = () => {
+    const last = (scanStatus || {}).last;
+    return last ? `${last.work_date !== today() ? `${thDate(last.work_date)} ` : ''}${last.time} น.` : '';
+  };
+  // เลือก "เข้างาน" ซ้ำได้เมื่อเข้างานครั้งก่อนผ่านไปแล้ว 4 ชม. (ตรงกับกติกาฝั่งเซิร์ฟเวอร์)
+  const canChooseIn = () => {
+    const st = scanStatus || {};
+    return !(st.reason === 'open_checkin' && st.last && serverNow().getTime() - Date.parse(st.last.at) < 4 * 3600 * 1000);
+  };
   function scanBanner(mode) {
     const st = scanStatus || {};
-    const last = st.last;
-    const when = last ? `${last.work_date !== today() ? `${thDate(last.work_date)} ` : ''}${last.time} น.` : '';
+    const when = lastWhen();
+    const chosen = st.next && mode !== st.next;
     let text;
-    if (mode === 'out' && st.reason === 'recent_checkout') text = `ออกงานแล้วเมื่อ <b>${esc(when)}</b> · สแกนอีกครั้งจะ<b>อัปเดตเวลาออกงาน</b>`;
+    if (chosen) text = `คุณเลือกเอง: ครั้งนี้คือ <b>${mode === 'in' ? 'สแกนเข้างาน' : 'สแกนออกงาน'}</b> <span class="muted">(ระบบคาดว่าเป็น${st.next === 'in' ? 'เข้างาน' : 'ออกงาน'})</span>`;
+    else if (mode === 'out' && st.reason === 'recent_checkout') text = `ออกงานแล้วเมื่อ <b>${esc(when)}</b> · สแกนอีกครั้งจะ<b>อัปเดตเวลาออกงาน</b>`;
     else if (mode === 'out') text = `เข้างานแล้วเมื่อ <b>${esc(when)}</b> · ครั้งนี้คือ <b>สแกนออกงาน</b>`;
-    else if (st.reason === 'stale_checkin') text = `มีการเข้างานเมื่อ ${esc(when)} ที่ไม่ได้สแกนออก (เกิน 18 ชม.) · ครั้งนี้นับเป็น<b>เข้างานใหม่</b> · ถ้าลืมสแกนออก ยื่นคำร้องได้ที่ปฏิทิน`;
+    else if (st.reason === 'stale_checkin') text = `มีการเข้างานเมื่อ ${esc(when)} ที่ไม่ได้สแกนออก (เกิน 18 ชม.) · ครั้งนี้นับเป็น<b>เข้างานใหม่</b> · ถ้าลืมสแกนออก ขอบันทึกเวลาได้ที่ "ลืมสแกน / แก้เวลา"`;
     else text = 'ยังไม่ได้สแกนเข้างาน · ครั้งนี้คือ <b>สแกนเข้างาน</b>';
-    return `<div class="scan-banner ${mode}">${text}</div>`;
+    const other = mode === 'in' ? 'out' : 'in';
+    const swap = chosen ? `<button type="button" class="linkbtn" data-mode="${st.next}">↩ กลับไปใช้ที่ระบบเลือก</button>`
+      : other === 'in' && !canChooseIn() ? ''
+        : `<button type="button" class="linkbtn" data-mode="${other}">ไม่ใช่? ครั้งนี้ฉันกำลัง${other === 'out' ? 'เลิกงาน (สแกนออกงาน)' : 'เข้างาน (สแกนเข้างาน)'}</button>`;
+    return `<div class="scan-banner ${mode}">${text}${swap}</div>`;
+  }
+  // ยืนยันก่อนเปลี่ยนเข้า/ออกเอง (บอกผลที่จะเกิด)
+  function confirmModeSwap(to, onYes) {
+    const when = lastWhen();
+    const el = openSheet(`
+      <h2 class="sheet-title">เปลี่ยนเป็น${to === 'out' ? 'สแกนออกงาน' : 'สแกนเข้างาน'}?</h2>
+      <p>${to === 'out'
+    ? 'ใช้เมื่อ<b>คุณกำลังเลิกงาน</b> แต่ตอนเช้า<b>ลืมสแกนเข้างาน</b>'
+    : `ใช้เมื่อ<b>คุณกำลังเริ่มงาน</b> แต่ครั้งก่อน${when ? ` (เข้างานเมื่อ ${esc(when)})` : ''}<b>ลืมสแกนออกงาน</b>`}</p>
+      <p class="hint">${to === 'out'
+    ? 'วันนี้จะไม่มีเวลาเข้างาน ให้ยื่น "ลืมสแกน" ขอเวลาเข้างานภายหลัง'
+    : 'วันก่อนหน้าจะไม่มีเวลาออกงาน ให้ยื่น "ลืมสแกน" ขอเวลาออกงานภายหลัง'} · ผู้ดูแลจะเห็นว่าคุณเลือกเอง</p>
+      <button class="btn primary big" id="msYes">ใช่ เปลี่ยนเป็น${to === 'out' ? 'ออกงาน' : 'เข้างาน'}</button>
+      <button class="btn ghost big" data-close style="margin-top:8px">ยกเลิก</button>`);
+    el.querySelector('#msYes').onclick = () => { closeSheet(); onYes(); };
+  }
+  // ระบบไม่แน่ใจ (เช่น สแกนตอนเย็นแต่ยังไม่มีเวลาเข้า) → ให้พนักงานเลือกก่อนสแกน
+  function askScanMode(suggested, onPick) {
+    const when = lastWhen();
+    const why = suggested === 'in'
+      ? 'วันนี้ยังไม่มีการสแกนเข้างาน แต่ตอนนี้ไม่ใช่ช่วงเริ่มกะ'
+      : `คุณมีการเข้างานค้างอยู่ตั้งแต่ ${esc(when)} ที่ยังไม่ได้สแกนออก`;
+    const btn = (m) => `<button class="btn ${m === suggested ? 'primary' : 'ghost'} big mode-pick ${m}" data-pick="${m}">
+      ${m === 'in' ? '🟢 เข้างาน <small>เริ่มทำงาน</small>' : '🔴 ออกงาน <small>เลิกงาน</small>'}${m === suggested ? '<em>ระบบคาดว่า</em>' : ''}</button>`;
+    const el = openSheet(`
+      <h2 class="sheet-title">ครั้งนี้คุณกำลังเข้างานหรือออกงาน?</h2>
+      <p class="muted">${why} · เลือกให้ตรงกับความจริง</p>
+      <div class="mode-picks">${btn('in')}${btn('out')}</div>
+      <button class="btn ghost big" data-close style="margin-top:8px">ยกเลิก</button>`);
+    el.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => { closeSheet(); onPick(b.dataset.pick); }));
   }
 
   function renderAttendance(mode) {
@@ -899,12 +943,19 @@
     if (lastFix && Date.now() - lastFix.got < 60000) refresh();
     loadFaceDetector().catch(() => {}); // โหลดล่วงหน้า
 
+    view.querySelectorAll('.scan-banner [data-mode]').forEach((b) => (b.onclick = () => {
+      const to = b.dataset.mode;
+      if (to === scanStatus?.next) return renderAttendance(to); // กลับไปใช้ที่ระบบเลือก
+      confirmModeSwap(to, () => renderAttendance(to));
+    }));
+    const startScan = (m, choice) => (hasCameraApi() ? runScanner(m, choice) : showCameraHelp(() => runNativeScan(m, choice)));
     scanBtn.onclick = () => {
-      const choice = siteInput.value.replace(/s+/g, ' ').trim();
+      const choice = siteInput.value.replace(/\s+/g, ' ').trim();
       if (choice.length < 2) { siteInput.classList.add('input-bad'); siteInput.focus(); return toast('กรุณาพิมพ์สถานที่ทำงานก่อนสแกน', true); }
       store.set('last_location', choice);
-      if (!hasCameraApi()) return showCameraHelp(() => runNativeScan(mode, choice));
-      runScanner(mode, choice);
+      // ระบบไม่แน่ใจ และพนักงานยังไม่ได้เลือกเอง → ถามก่อน
+      if (scanStatus?.ask && mode === scanStatus.next) return askScanMode(mode, (m) => startScan(m, choice));
+      startScan(mode, choice);
     };
   }
 
@@ -1191,7 +1242,7 @@
         let cap;
         let got;
         try { ({ cap, got } = await capP); } catch (err) {
-          if (/ต้องสแกน|ได้เฉพาะออกงาน/.test(err.message || '')) { scanStatus = null; renderScan(); }
+          if (/ต้องสแกน|ได้เฉพาะออกงาน|ต้องเป็นสแกน/.test(err.message || '')) { scanStatus = null; renderScan(); }
           throw err;
         }
         if (file.lastModified && file.lastModified < tapAt - 60000) throw new Error('ต้องถ่ายรูปใหม่ตอนนี้เท่านั้น ใช้รูปเก่าในเครื่องไม่ได้');
@@ -1324,7 +1375,7 @@
       try { cap = await api('/api/capture/start', { type: mode }); } catch (err) {
         fail(err.message || 'เริ่มสแกนไม่ได้ กรุณาลองใหม่');
         // สถานะเปลี่ยน (เช่น สแกนเข้างานไปแล้วจากอีกเครื่อง) → โหลดหน้าลงเวลาใหม่ให้ตรงกับระบบ
-        if (/ต้องสแกน|ได้เฉพาะออกงาน/.test(err.message || '')) { scanStatus = null; renderScan(); }
+        if (/ต้องสแกน|ได้เฉพาะออกงาน|ต้องเป็นสแกน/.test(err.message || '')) { scanStatus = null; renderScan(); }
         return;
       }
       if (closed) return;

@@ -495,3 +495,8 @@ img.avatar { object-fit: cover; padding: 0; background: var(--surface-2); }
 .fr-check { flex-wrap: wrap; }
 .fr-check small { flex-basis: 100%; margin: -4px 0 0 28px; font-size: 12.5px; }
 .fr-evi.input-bad { outline: 2px solid var(--bad); outline-offset: 4px; border-radius: 10px; }
+.mode-picks { display: grid; gap: 10px; margin-top: 12px; }
+.mode-pick { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px 12px; font-size: 18px; }
+.mode-pick small { font-size: 13px; font-weight: 500; opacity: .85; }
+.mode-pick em { position: absolute; top: 8px; right: 10px; font-style: normal; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .25); }
+.mode-pick.ghost em { background: var(--primary-soft); color: var(--primary); }
