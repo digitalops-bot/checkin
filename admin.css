@@ -408,3 +408,4 @@ tr.row-pending td { background: color-mix(in srgb, var(--warn, #f0a34a) 7%, tran
 .fix-line.out { border-left: 4px solid var(--out); }
 .fix-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .fix-check input { width: 18px; height: 18px; }
+.fix-hint { margin: 0 0 10px; padding-left: 20px; font-size: 14px; line-height: 1.55; }

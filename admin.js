@@ -525,9 +525,11 @@
     openModal(`
       <h2 style="margin:0 40px 2px 0">${esc(p.name)}</h2>${codeSub(p.emp_code)}
       <div class="muted">${esc(thDate(p.work_date))} · ${p.hours != null ? `ทำงาน ${num(p.hours)} ชั่วโมง` : PAIR_TH[p.status]}</div>
-      ${inv ? `<div class="fix-box"><b>⚠ เข้า-ออกน่าจะสลับกัน</b>
-        <p>บันทึกเป็น <b>เข้างาน ${esc(inv.evening.time)}</b> (ตอนเย็น) และ <b>ออกงาน ${esc(inv.morning.time)}</b> ของ ${esc(thDate(inv.morning.date))} (ตอนเช้า) · มักเกิดจากพนักงานลืมสแกนเข้างานตอนเช้า ตอนเย็นระบบจึงบันทึกเป็นเข้างาน</p>
-        <button type="button" class="btn primary" id="fixPair">แก้ไขให้ถูกต้อง</button></div>` : ''}
+      ${inv ? `<div class="fix-box"><b>⚠ ตรวจสอบ: เข้า-ออกอาจสลับกัน</b>
+        <p>บันทึกเป็น <b>เข้างาน ${esc(inv.evening.time)}</b> (ตอนเย็น) และ <b>ออกงาน ${esc(inv.morning.time)}</b> ของ ${esc(thDate(inv.morning.date))} (ตอนเช้า)</p>
+        <ul class="fix-hint"><li>ถ้าพนักงาน<b>ทำงานจริงตั้งแต่เย็นถึงเช้า</b> (กะเย็น/กะดึก) ข้อมูลนี้<b>ถูกต้องแล้ว ไม่ต้องแก้</b></li>
+          <li>ถ้าพนักงานทำงานกลางวัน แต่<b>ลืมสแกนเข้างานตอนเช้า</b> ตอนเย็นระบบจึงบันทึกเป็นเข้างาน → กดแก้ไข</li></ul>
+        <button type="button" class="btn primary" id="fixPair">แก้ไข: เข้า-ออกสลับกันจริง</button></div>` : ''}
       <div class="detail-grid">${col(p.checkin, 'เช็คอิน', 'in')}${col(p.checkout, 'เช็คเอ้าท์', 'out')}</div>
       <div class="extra-list">
         <b>รายการทั้งหมดของวันนี้ (${p.records.length})</b>
