@@ -347,6 +347,7 @@
     manual_entry: 'บันทึกจากคำขอลืมสแกน/แก้ไขเวลา (ผู้ดูแลอนุมัติ)',
     type_chosen: 'พนักงานเลือกเข้า/ออกเอง (ต่างจากที่ระบบคาด)',
     admin_added: 'ผู้ดูแลเพิ่มเวลาให้ (ลืมสแกน)',
+    time_edited: 'ผู้ดูแลแก้เวลา (เวลาเดิมดูได้ที่บรรทัดอุปกรณ์)',
     type_swapped: 'ผู้ดูแลสลับประเภทเข้า/ออกงาน (แก้ข้อมูลที่บันทึกผิด) — ข้อความบนรูปยังเป็นแบบเดิม',
     time_corrected: 'แก้ไขเวลาตามใบลงเวลา (ผู้ดูแลอนุมัติ)',
     gps_static: 'พิกัดคงที่ระหว่างสแกน (ปกติเมื่อยืนนิ่งหรืออยู่ในอาคาร)',
@@ -354,7 +355,7 @@
     gps_teleport: 'สงสัยปลอมตำแหน่ง: ย้ายที่เร็วเกินจริงจากครั้งก่อน',
     gps_shared: 'สงสัยปลอมตำแหน่ง: พิกัดซ้ำกับพนักงานคนอื่น',
   };
-  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected', 'type_swapped', 'type_chosen', 'admin_added']);
+  const INFO_FLAGS = new Set(['overnight', 'location_unverified', 'manual_entry', 'gps_static', 'time_corrected', 'type_swapped', 'type_chosen', 'admin_added', 'time_edited']);
   const flagsOf = (r) => { try { return JSON.parse(r?.flags || '[]'); } catch { return []; } };
   // ผู้ดูแลยืนยันว่าตรวจแล้วถูกต้อง → ไม่นับเป็นข้อสงสัย
   const warnsOf = (r) => (r?.review_ok ? [] : flagsOf(r).filter((f) => !INFO_FLAGS.has(f)));
@@ -481,6 +482,35 @@
     const sync = () => modalBody.querySelectorAll('#fxTime select').forEach((x) => (x.disabled = !document.getElementById('fxAdd').checked));
     document.getElementById('fxAdd').onchange = sync;
   }
+  // ผู้ดูแล/HR แก้เวลาของรายการที่สแกนแล้ว (เช่น ระบบขัดข้องช่วงเช้า พนักงานสแกนผ่านทีหลัง) · บังคับเหตุผล
+  function editTimeView(p, rec, reload) {
+    if (!rec) return;
+    const label = rec.type === 'in' ? 'เข้างาน' : 'ออกงาน';
+    const cur = rec.captured_at ? bkkOf(rec.captured_at).time : rec.time;
+    const REASONS = ['ระบบขัดข้องช่วงเช้า สแกนไม่ผ่าน (ยืนยันกับหัวหน้างานแล้ว)', 'ตามใบลงเวลา', 'ยืนยันเวลาจริงกับหัวหน้างานแล้ว'];
+    askInModal({
+      title: `แก้เวลา${label}`,
+      ok: 'บันทึกเวลาใหม่',
+      back: () => attDetail(p, reload),
+      html: `<div class="muted" style="margin-bottom:10px">${esc(p.name)} · รหัส ${esc(p.emp_code)} · วันที่ทำงาน <b>${esc(thDate(p.work_date))}</b></div>
+        <div class="fix-before">เวลา${label}ที่บันทึกไว้: <b>${esc(cur)} น.</b>${rec.photo ? ' (จากรูปสแกน)' : ''}</div>
+        <div class="field"><span class="field-label">เวลา${label}ที่ถูกต้อง</span>${time24Input('etT', cur, 1)}</div>
+        <div class="reason-chips" style="margin-top:10px">${REASONS.map((x) => `<button type="button" class="btn ghost sm" data-r="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+        <label class="field" style="margin-top:8px"><span>เหตุผล <b class="bad">*</b> <small>พนักงานจะเห็นข้อความนี้</small></span><input id="etReason" maxlength="200" placeholder="เช่น ระบบขัดข้องช่วง 7 โมง สแกนผ่านตอน 9 โมง"></label>
+        <p class="sub">รูปเดิมยังอยู่ (เวลาบนรูปเป็นเวลาเดิม) · ระบบเก็บเวลาเดิมไว้ในรายละเอียด และแจ้งพนักงานที่กระดิ่ง</p>`,
+      onOk: async () => {
+        const time = readTime24(modalBody, 'etT');
+        const reason = document.getElementById('etReason').value.trim();
+        if (reason.length < 2) { document.getElementById('etReason').focus(); throw new Error('กรุณาระบุเหตุผลที่แก้เวลา'); }
+        if (time === cur) throw new Error('เวลาใหม่เหมือนเวลาเดิม');
+        const r = await api(`/api/admin/attendance/${rec.id}`, { method: 'PATCH', body: { set_time: time, reason, work_date: rec.work_date } });
+        closeModal();
+        toast(`แก้เวลา${label}เป็น ${r.time} น. แล้ว และแจ้งพนักงานแล้ว${r.work_date !== p.work_date ? ` · ย้ายไปวันทำงาน ${thDate(r.work_date)}` : ''}`);
+        reload();
+      },
+    });
+    modalBody.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => { document.getElementById('etReason').value = b.dataset.r; }));
+  }
   // เพิ่มเวลาเข้า/ออกที่พนักงานลืมสแกน (ผู้ดูแลบันทึกให้เอง)
   function addTimeView(p, type, reload) {
     const label = type === 'in' ? 'เข้างาน' : 'ออกงาน';
@@ -515,9 +545,12 @@
         ? `${rec.lat.toFixed(6)}, ${rec.lng.toFixed(6)} <span class="sub">(±${Math.round(rec.accuracy || 0)} ม.)</span><br><a href="https://www.google.com/maps?q=${rec.lat},${rec.lng}" target="_blank" rel="noopener noreferrer">เปิดแผนที่</a>`
         : '<span class="muted">ไม่มี</span>';
       const flags = flagsOf(rec);
+      // ประวัติการแก้เวลา (เก็บไว้ในบรรทัดอุปกรณ์): "ชื่อ แก้เวลา 09:02→07:00 (เหตุผล)"
+      const edits = [...String(rec.device || '').matchAll(/(?:^|· )([^·]+?) แก้เวลา (\d\d:\d\d)→(\d\d:\d\d) \(([^)]*)\)/g)].map((m) => ({ by: m[1].trim(), from: m[2], to: m[3], reason: m[4] }));
       return `<div class="detail-col">
         <span class="badge ${cls}">${title}</span>
-        <dl><dt>เวลาจริง</dt><dd><b>${esc(rec.captured_at ? new Date(rec.captured_at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' }) : rec.time + ' น.')}</b></dd>
+        <dl><dt>เวลาจริง</dt><dd><b>${esc(rec.captured_at ? new Date(rec.captured_at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' }) : rec.time + ' น.')}</b> <button type="button" class="linkbtn inline-link" data-etime="${rec.id}">✏️ แก้เวลา</button></dd>
+        ${edits.length ? `<dt>เวลาเดิม (ก่อนแก้)</dt><dd>${edits.map((x) => `<div class="time-edit">สแกนไว้ <b>${esc(x.from)} น.</b> → แก้เป็น ${esc(x.to)} น. · โดย ${esc(x.by)} · ${esc(x.reason)}</div>`).join('')}</dd>` : ''}
         <dt>สถานที่</dt><dd>${esc(rec.location)}${rec.site_distance != null ? ` <span class="sub">(ห่างจุดทำงาน ${num(rec.site_distance)} ม.)</span>` : ''}</dd>
         <dt>พิกัด</dt><dd>${map}</dd>
         ${rec.verify_code ? `<dt>รหัสตรวจสอบ</dt><dd><b class="mono">${esc(rec.verify_code)}</b> <span class="sub">ต้องตรงกับในรูป</span></dd>` : ''}
@@ -548,7 +581,7 @@
         <div class="table-wrap"><table><tbody>${p.records.map((r) => `
           <tr><td><span class="badge ${r.type}">${r.type === 'in' ? 'เช็คอิน' : 'เช็คเอ้าท์'}</span></td><td>${esc(timeOf(r))} น.</td><td>${esc(r.location)}</td>
           <td>${r.photo ? `<a href="#" data-open="${esc(r.photo)}">ดูรูป</a>` : '<span class="sub">ลืมสแกน</span>'}</td>
-          <td class="act"><button class="btn ghost sm" data-swap="${r.id}" data-type="${r.type}" data-wd="${esc(r.work_date)}" title="แก้รายการที่ระบบบันทึกผิดประเภท">⇄ เป็น${r.type === 'in' ? 'ออกงาน' : 'เข้างาน'}</button><button class="btn danger sm" data-del="${r.id}">ลบ</button></td></tr>`).join('')}</tbody></table></div>
+          <td class="act"><button class="btn ghost sm" data-etime="${r.id}" title="แก้เวลาของรายการนี้">✏️ แก้เวลา</button><button class="btn ghost sm" data-swap="${r.id}" data-type="${r.type}" data-wd="${esc(r.work_date)}" title="แก้รายการที่ระบบบันทึกผิดประเภท">⇄ เป็น${r.type === 'in' ? 'ออกงาน' : 'เข้างาน'}</button><button class="btn danger sm" data-del="${r.id}">ลบ</button></td></tr>`).join('')}</tbody></table></div>
         <p class="sub">บันทึกผิดประเภทรายการเดียว กด ⇄ เพื่อสลับ · รูปเดิมยังอยู่ ระบบคำนวณวันทำงานใหม่ให้</p>
         ${extras.length ? `<p class="sub">มีรายการซ้ำ ${extras.length} รายการ — ระบบใช้เวลาเข้าเร็วสุดและเวลาออกช้าสุด</p>` : ''}
       </div>`, 'protect');
@@ -571,6 +604,7 @@
     })));
     modalBody.querySelectorAll('[data-unok]').forEach((b) => (b.onclick = () => setOk(b.dataset.unok, b.dataset.wd, false)));
     modalBody.querySelector('#fixPair')?.addEventListener('click', () => fixPairView(p, inv, reload));
+    modalBody.querySelectorAll('[data-etime]').forEach((b) => (b.onclick = () => editTimeView(p, p.records.find((x) => String(x.id) === b.dataset.etime), reload)));
     modalBody.querySelectorAll('[data-addt]').forEach((b) => (b.onclick = () => addTimeView(p, b.dataset.addt, reload)));
     modalBody.querySelectorAll('[data-swap]').forEach((b) => (b.onclick = () => {
       const r = p.records.find((x) => String(x.id) === b.dataset.swap);

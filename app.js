@@ -1547,15 +1547,31 @@
         </dl>
         <button class="btn primary big" id="send">ยืนยันส่ง${s.label}</button>
         <button class="btn ghost big" id="again" style="margin-top:10px">สแกนใหม่</button>
-        <p class="hint">ต้องกดส่งภายใน 5 นาที ไม่เช่นนั้นต้องสแกนใหม่</p>
+        <p class="hint" id="sendHint">ต้องกดส่งภายใน 15 นาที ไม่เช่นนั้นต้องสแกนใหม่ · เวลาที่บันทึกคือเวลาที่สแกน แม้จะส่งช้า</p>
       </div>`;
     document.getElementById('shot').src = s.photo;
     document.getElementById('again').onclick = () => go('scan');
     const btn = document.getElementById('send');
+    const hint = document.getElementById('sendHint');
+    // ช่วงคนลงเวลาพร้อมกัน (เช่น 7 โมง) ระบบอาจตอบช้า/ไม่ตอบ → ส่งซ้ำให้เองด้วยรหัสสแกนเดิม
+    // เวลาที่บันทึกยังเป็นเวลาที่สแกน และถ้าครั้งก่อนบันทึกสำเร็จแล้ว ระบบตอบผลเดิม (ไม่บันทึกซ้ำ)
+    const sendWithRetry = async () => {
+      const started = Date.now();
+      for (let n = 1; ; n++) {
+        try { return await api('/api/attendance', s.payload); } catch (err) {
+          const transient = !err.status || err.status === 429 || err.status >= 500;
+          if (!transient || Date.now() - started > 8 * 60 * 1000) throw err;
+          btn.textContent = `ระบบมีคนลงเวลาพร้อมกันมาก กำลังส่งอีกครั้ง… (${n})`;
+          hint.innerHTML = `<b>ไม่ต้องสแกนใหม่</b> · แอปกำลังส่งให้อัตโนมัติ เวลาที่บันทึกยังเป็น <b>${esc(fmtClock(s.shotAt))} น.</b> ตามเวลาที่สแกน`;
+          await new Promise((r) => setTimeout(r, Math.min(3000 * n, 20000)));
+        }
+      }
+    };
     btn.onclick = async () => {
       busy(btn, true, 'กำลังส่ง…');
+      document.getElementById('again').disabled = true;
       try {
-        const saved = await api('/api/attendance', s.payload);
+        const saved = await sendWithRetry();
         scanStatus = null;
         const rows = [
           ['ชื่อ', me.name], ['วันที่ทำงาน', thDate(saved.work_date)], ['เวลา', `${fmtClock(new Date(saved.captured_at))} น.`],
@@ -1577,6 +1593,7 @@
       } catch (err) {
         toast(err.message, true);
         busy(btn, false);
+        document.getElementById('again').disabled = false;
         if (/สแกนใหม่|หมดเวลา/.test(err.message)) setTimeout(() => go('scan'), 1500);
       }
     };

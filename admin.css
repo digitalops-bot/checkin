@@ -410,3 +410,6 @@ tr.row-pending td { background: color-mix(in srgb, var(--warn, #f0a34a) 7%, tran
 .fix-check input { width: 18px; height: 18px; }
 .fix-hint { margin: 0 0 10px; padding-left: 20px; font-size: 14px; line-height: 1.55; }
 .refile-box { margin-bottom: 14px; }
+.linkbtn.inline-link { display: inline; margin: 0 0 0 6px; padding: 0; font-size: 13px; }
+.time-edit { font-size: 13.5px; color: var(--warn); }
+.time-edit + .time-edit { margin-top: 2px; }
